@@ -691,7 +691,7 @@ class Builder:
         self.bookmarks()
         title = (f"{contract_no} " if contract_no else "") + f"{self._what()} and Standard Plans (Linked)"
         self.out.set_metadata({"title": title, "author": "", "subject": f"Contract {contract_no}" if contract_no else "",
-                               "creator": "StdPlansLinker", "producer": "StdPlansLinker (PyMuPDF)"})
+                               "creator": "Std Plan Link", "producer": "Std Plan Link (PyMuPDF)"})
         tmp = out_path + ".part"
         self.out.save(tmp, garbage=4, deflate=True, clean=True)
         self.out.close()
