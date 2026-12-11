@@ -297,7 +297,7 @@ class Builder:
                 a.set_opacity(OPACITY)
                 a.set_blendmode("Multiply")
                 if not self.bake:           # kept as a markup: say what it is in the markups/comments list
-                    a.set_info(title="Standard Plans Linker", subject="Highlight",
+                    a.set_info(title="Standard Plan Link", subject="Highlight",
                                content=f"{s['what']} ({why.get(s['color'], '')})")
                 a.update()
 
