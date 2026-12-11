@@ -1,4 +1,4 @@
-/* Standard Plans Linker: the service worker that lets the page open without internet.
+/* Standard Plan Link: the service worker that lets the page open without internet.
  *
  * It keeps a copy of the page's own files (the page, the worker, the program's
  * Python files, the icons) and of the fonts.  The page's own files are always
@@ -8,7 +8,7 @@
  */
 "use strict";
 
-const SITE_CACHE = "spl-site-2026-12-11f";      // change this whenever the page's files change
+const SITE_CACHE = "spl-site-2026-12-11g";      // change this whenever the page's files change
 const FONT_CACHE = "spl-fonts-1";
 const PY = ["init", "util", "scan", "book", "contract", "callouts", "plan", "build", "check", "pipeline", "web"];
 const SHELL = ["./", "index.html", "worker.js", "manifest.json", "icon-180.png", "icon-192.png", "icon-512.png", "icon-maskable-512.png"]
