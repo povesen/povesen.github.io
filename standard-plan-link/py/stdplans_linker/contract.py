@@ -1,5 +1,6 @@
 """Read the contract plans (sheets, addenda, Index of Plans) and the Standard
 Plans List in the special provisions."""
+import os
 import re
 from collections import Counter, defaultdict
 
@@ -401,8 +402,9 @@ class StandardPlansList:
     """The Standard Plans List pages in the special provisions (often scanned)."""
     missing = False
 
-    HEAD = re.compile(r"(?<!CANCELED )(?<!CANCELLED )STANDARD\s+PLANS\s+LIST", re.I)
-    CANCEL = re.compile(r"CANCEL+ED\s+STANDARD\s+PLANS\s+LIST", re.I)
+    # Also run together, split over lines, "PLAN LIST", or "L1ST" from OCR.
+    HEAD = re.compile(r"STANDARD\s*PLANS?\s*L[I1l|]ST\b", re.I)
+    CANCEL = re.compile(r"CANCEL+ED\s*STANDARD\s*PLANS?\s*L[I1l|]ST", re.I)
 
     def __init__(self, path, valid_ids, log=None, max_scan=80, use_cache=True):
         self.path = path
@@ -425,11 +427,38 @@ class StandardPlansList:
         t = page.get_text()
         if len(t.strip()) > 200:
             return t
+        return self._ocr_text(page)
+
+    def _ocr_text(self, page):
         k = f"text-{page.number}"
         if k not in self._ocr:
             self._ocr[k] = ocr_pixmap(page.get_pixmap(dpi=150, colorspace=fitz.csGRAY), psm=3)
             self._ocr_dirty = True
         return self._ocr[k]
+
+    @classmethod
+    def _has_head(cls, text):
+        """The List's heading is somewhere in the text (a canceled list doesn't count)."""
+        for m in cls.HEAD.finditer(text):
+            before = re.sub(r"\s+", "", text[max(0, m.start() - 16):m.start()]).upper()
+            if not before.endswith(("CANCELED", "CANCELLED")):
+                return True
+        prev = ""
+        for line in text.splitlines():                     # letter-spaced: S T A N D A R D  P L A N S  L I S T
+            letters = re.sub(r"[^A-Za-z]", "", line).upper()
+            if letters in ("STANDARDPLANSLIST", "STANDARDPLANLIST") and not prev.endswith(("CANCELED", "CANCELLED")):
+                return True
+            prev = letters or prev
+        return False
+
+    @staticmethod
+    def _image_share(page):
+        """How much of the page is covered by pictures (a scan)."""
+        cover = 0.0
+        for img in page.get_images(full=True):
+            for r in page.get_image_rects(img[0]):
+                cover += (fitz.Rect(r) & page.rect).get_area()
+        return cover / max(page.rect.get_area(), 1)
 
     def _words(self, page, dpi):
         k = f"words-{page.number}-{dpi}"
@@ -439,23 +468,56 @@ class StandardPlansList:
         return [tuple(w) for w in self._ocr[k]]
 
     def _find(self, max_scan):
-        start = None
-        for i in range(min(self.doc.page_count, max_scan)):
-            t = self._page_text(self.doc[i])
-            if self.HEAD.search(t):
-                start = i
-                break
-        if start is None:
-            raise RuntimeError("Could not find the STANDARD PLANS LIST in the special provisions.")
+        n = self.doc.page_count
+        heads = []                     # pages with the heading but no plan numbers under it (a contents page)
+        # 1. The first pages: their text, or OCR where a page is a scan (the List is usually near the front).
+        for i in range(min(n, max_scan)):
+            if self._has_head(self._page_text(self.doc[i])):
+                if self._take(i):
+                    return
+                heads.append(i + 1)
+        # 2. The text of the pages after those.
+        if n > max_scan:
+            self.log(f"  no Standard Plans List in the first {max_scan} pages; looking through the rest")
+            for i in range(max_scan, n):
+                if self._has_head(self.doc[i].get_text()):
+                    if self._take(i):
+                        return
+                    heads.append(i + 1)
+        # 3. Scanned pages that also carry some text (a stamp, or poor OCR text): read the scan itself.
+        scans = [i for i in range(min(n, max_scan))
+                 if len(self.doc[i].get_text().strip()) > 200 and self._image_share(self.doc[i]) > 0.4]
+        if scans:
+            self.log(f"  reading {len(scans)} scanned page(s) for the Standard Plans List")
+            for i in scans:
+                if self._has_head(self._ocr_text(self.doc[i])):
+                    if self._take(i):
+                        return
+                    heads.append(i + 1)
+        name = os.path.basename(self.path)
+        where = (f' "STANDARD PLANS LIST" is on page {", ".join(map(str, sorted(set(heads))))}, but no plan '
+                 "numbers could be read under it." if heads else "")
+        raise RuntimeError(f'Could not find the STANDARD PLANS LIST in the Special Provisions ("{name}", '
+                           f"{n} pages).{where} Check that this is the Special Provisions with the Standard Plans "
+                           "List in it.")
+
+    def _take(self, start):
+        """Read the List from `start` on; False if no plan numbers are there (not the List)."""
+        pages, rows, unmatched = [], [], list(self.unmatched)
         for i in range(start, self.doc.page_count):
-            rows, stop = self._rows_on_page(i)
-            if len(rows) < 3 and i > start:
+            r, stop = self._rows_on_page(i)
+            if len(r) < 3 and i > start:
                 break
-            self.pages.append(i + 1)
-            self.rows += rows
+            pages.append(i + 1)
+            rows += r
             if stop:
                 break
+        if not rows:
+            self.unmatched = unmatched
+            return False
+        self.pages, self.rows = pages, rows
         self.log(f"Standard Plans List: SP pages {self.pages}, {len(self.rows)} plans listed.")
+        return True
 
     def _rows_on_page(self, i):
         page = self.doc[i]
