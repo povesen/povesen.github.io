@@ -8,7 +8,7 @@
  */
 "use strict";
 
-const SITE_CACHE = "spl-site-2026-12-13b";      // change this whenever the page's files change
+const SITE_CACHE = "spl-site-2026-12-13c";      // change this whenever the page's files change
 const OLD_CACHES = ["spl-fonts-1"];              // no longer used (the fonts came from Google until 2026-12-13)
 const PY = ["init", "util", "scan", "book", "contract", "callouts", "plan", "build", "check", "pipeline", "web"];
 const FONTS = ["barlow-400", "barlow-600", "barlow-700", "barlow-condensed-700"];
