@@ -120,6 +120,18 @@ async function getText(url) {
   throw new Error(`couldn't load ${url.replace(SITE, "")}`);
 }
 
+// An engine saved under an older ENGINE_CACHE name is never used again (its URLs are
+// different), so delete it rather than leave tens of MB behind on the device; but
+// only once the current engine is completely saved here.
+async function forgetOldEngines() {
+  try {
+    if (!(await savedOnDevice())) return;
+    for (const key of await caches.keys()) {
+      if (key.startsWith("spl-engine-") && key !== ENGINE_CACHE) await caches.delete(key);
+    }
+  } catch (e) { /* not important */ }
+}
+
 async function boot() {
   try { if (self.caches) engineCache = await caches.open(ENGINE_CACHE); } catch (e) { engineCache = null; }
   const simd = WebAssembly.validate(SIMD_TEST);
@@ -152,6 +164,7 @@ async function boot() {
   W = py.pyimport("stdplans_linker.web");
   await tessReady;
   await Promise.all(saving);
+  await forgetOldEngines();
 }
 
 async function savedOnDevice() {
