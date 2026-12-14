@@ -111,7 +111,7 @@ button{font:inherit}
       <span><label class="what" for="bookSel">Standard Plans</label>
         <select id="bookSel"></select>
         <span class="name"><span id="bookNote"></span><button class="linkbtn" id="bookRemove" hidden>Remove</button></span></span>
-      <button class="pick addbtn" id="bookAddBtn">Add</button></div>
+      <button class="pick addbtn" id="bookAddBtn">Choose PDF</button></div>
     <label class="slot" data-k="sp"><span class="num">3</span>
       <span><span class="what">Special Provisions (Optional)</span><span class="name">No file chosen</span></span>
       <span class="pick">Choose PDF</span><input type="file" accept=".pdf,application/pdf" aria-label="Special Provisions PDF (optional)"></label>
@@ -145,12 +145,12 @@ button{font:inherit}
 </section>
 
 <dialog id="lib" aria-labelledby="libTitle">
-  <h2 id="libTitle">Add Standard Plans</h2>
+  <h2 id="libTitle">Choose Standard Plans</h2>
   <div class="los" id="libList"></div>
   <p class="meta" id="libMsg"></p>
   <div class="row">
     <button class="go" id="libImport" disabled>Import</button>
-    <label class="plain filebtn">Choose a PDF<input type="file" id="bookAdd" accept=".pdf,application/pdf" aria-label="Add a Standard Plans PDF of your own"></label>
+    <label class="plain filebtn">Choose PDF<input type="file" id="bookAdd" accept=".pdf,application/pdf" aria-label="Add a Standard Plans PDF of your own"></label>
     <button class="plain" id="libClose">Close</button>
   </div>
 </dialog>
@@ -320,7 +320,7 @@ async function fillBooks() {
   have = await stored();
   const sel = $("bookSel"), want = store.get("book", "");
   sel.textContent = "";
-  for (const b of have.eds) sel.append(new Option(`${b.edition} edition`, "ed:" + b.edition));
+  for (const b of have.eds) sel.append(new Option(`CT ${b.edition} edition`, "ed:" + b.edition));
   for (const n of have.pdfs) sel.append(new Option(n.replace(/\.pdf$/i, ""), "add:" + n));
   if (!sel.options.length) sel.append(new Option("None yet", ""));
   const values = [...sel.options].map((o) => o.value);
@@ -330,7 +330,7 @@ async function fillBooks() {
 function bookNote() {
   const v = $("bookSel").value, b = have.eds.find((x) => "ed:" + x.edition === v);
   $("slotBook").classList.toggle("ok", !!v);
-  $("bookNote").textContent = !v ? "Tap Add to import." : b ? mb(b.size) : "Your PDF";
+  $("bookNote").textContent = !v ? "Tap Choose PDF to add one." : b ? mb(b.size) : "Your PDF";
   $("bookRemove").hidden = !v;
 }
 // The book for a run, from this device.
@@ -344,7 +344,7 @@ async function getBook(v) {
   const b = have.eds.find((x) => "ed:" + x.edition === v), blobs = [];
   for (const p of b ? b.parts : [null]) {
     const r = p && await c.match(partUrl(p));
-    if (!r) throw new Error(`The ${v.slice(3)} Standard Plans aren't complete on this device. Remove them and import them again.`);
+    if (!r) throw new Error(`The CT ${v.slice(3)} edition isn't complete on this device. Remove it and import it again.`);
     blobs.push(await r.blob());
   }
   return new File(blobs, `${b.edition} Standard Plans.pdf`, { type: "application/pdf" });
@@ -359,7 +359,7 @@ async function importEdition(b, onProgress, signal) {
       let res;
       try { res = await fetch(partUrl(p), { cache: "no-store", signal }); }
       catch (e) { if (e.name === "AbortError") throw e; throw new Error("No internet. Connect, then import again."); }
-      if (!res.ok) throw new Error(`Couldn't download the ${b.edition} edition (error ${res.status}).`);
+      if (!res.ok) throw new Error(`Couldn't download the CT ${b.edition} edition (error ${res.status}).`);
       const reader = res.body.getReader(), chunks = [];
       let n = 0;
       for (;;) {
@@ -370,7 +370,7 @@ async function importEdition(b, onProgress, signal) {
         n += value.length;
         onProgress(done + n);
       }
-      if (n !== p.size) throw new Error(`The ${b.edition} edition didn't download completely. Import it again.`);
+      if (n !== p.size) throw new Error(`The CT ${b.edition} edition didn't download completely. Import it again.`);
       try { await c.put(partUrl(p), new Response(new Blob(chunks))); }
       catch (e) { throw new Error("Not enough space on this device."); }
     }
@@ -404,7 +404,7 @@ async function openLib(keepMsg) {
     cb.value = b.edition;
     cb.checked = cb.disabled = got.has(b.edition);
     cb.addEventListener("change", libCount);
-    txt.append(el("b", "", `${b.edition} edition`), el("small", "", got.has(b.edition) ? "In the app" : mb(b.size)));
+    txt.append(el("b", "", `CT ${b.edition} edition`), el("small", "", got.has(b.edition) ? "In the app" : mb(b.size)));
     lab.append(cb, txt);
     box.append(lab);
   }
@@ -422,7 +422,7 @@ $("libImport").addEventListener("click", async () => {
   let before = 0;
   try {
     for (const b of list) {
-      await importEdition(b, (k) => libSay(`Importing the ${b.edition} edition: ${mb(before + k)} of ${mb(total)}`), dl.signal);
+      await importEdition(b, (k) => libSay(`Importing the CT ${b.edition} edition: ${mb(before + k)} of ${mb(total)}`), dl.signal);
       before += b.size;
       store.set("book", "ed:" + b.edition);
     }
@@ -462,7 +462,7 @@ $("bookSel").addEventListener("change", () => {
 });
 $("bookRemove").addEventListener("click", async () => {
   const v = $("bookSel").value, b = have.eds.find((x) => "ed:" + x.edition === v);
-  if (busy || !v || !confirm(`Remove ${b ? `the ${b.edition} edition` : v.slice(4)} from this device?`)) return;
+  if (busy || !v || !confirm(`Remove ${b ? `the CT ${b.edition} edition` : v.slice(4)} from this device?`)) return;
   const c = await booksCache();
   if (b) {
     for (const p of b.parts) await c.delete(partUrl(p));
