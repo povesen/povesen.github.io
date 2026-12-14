@@ -6,7 +6,7 @@ import pymupdf as fitz
 
 from . import scan
 from .callouts import _n, snap_token
-from .util import Log, forget_pages, has_text, page_words, undisp
+from .util import Log, disp, forget_pages, has_text, page_words, undisp
 
 
 def _link_rect(doc, page, xref):
@@ -64,10 +64,15 @@ def check(out_path, info, log=None, progress=None):
     def _scan_reads(i, r, pid):
         """On a scan (no text layer), whether what's under r can be read as
         pid: a word there with a first letter or look-alike put back ("0-1"
-        for B0-1), or the bubble there read every way bubbles are read."""
+        for B0-1), or the bubble there read every way bubbles are read.  On a
+        page with a text layer, r can be a bubble with no text in it, read by
+        OCR (its letters are lines, or it's in a picture on the sheet)."""
         p = doc[i]
         if has_text(p):
-            return False
+            d = disp(p, r)
+            if abs(d.width - d.height) > 0.1 * max(d.width, d.height):
+                return False                                  # not a bubble
+            return scan.can_read_as(p, dict(rect=d, div=(d.x0, d.x1, (d.y0 + d.y1) / 2)), pid)
         if any(fitz.Rect(w[:4]).intersects(r) and pid in scan.readings(w[4], {pid}) for w in _words(i)):
             return True
         c = (r.tl + r.br) * 0.5
@@ -258,9 +263,10 @@ def check_sheet(out_path, info, sheet_path, header_lines=(), extra=(), progress=
     total = len(items) + len(extra)
     n = 0
     if extra:
-        grid.section("LEFT OUT AND NOT COUNTED",
-                     "Every callout the program found but didn't use, outlined in red, with the reason. A red X in "
-                     "the corner means it's not in the PDF. Crossed-out ones show the whole crossed-out area.")
+        grid.section("NOT READ, LEFT OUT AND NOT COUNTED",
+                     "Every bubble that seems to hold a plan number the program couldn't read, and every callout it "
+                     "found but didn't use, outlined in red, with the reason. A red X in the corner means it's not in "
+                     "the PDF. Crossed-out ones show the whole crossed-out area.")
         for it in extra:
             progress("Making the check sheet", n, total)
             n += 1

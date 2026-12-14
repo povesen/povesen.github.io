@@ -1,4 +1,4 @@
-"""Plan callout bubbles on scanned sheets.
+"""Plan callout bubbles on scanned sheets, and bubbles with no text in them.
 
 A sheet with a text layer gives the program its circles as drawings and its
 text as text.  A scan gives neither: it's one picture, and OCR of the whole
@@ -7,10 +7,17 @@ letters.  So on a scan the bubbles are found in the picture (a circle cut by
 a horizontal line), the circle and the line are rubbed out, and the plan
 number above the line and the detail below it are read on their own.
 
+A sheet with a text layer can still have bubbles the text layer doesn't
+cover: drawn circles whose letters are lines, or bubbles in a picture pasted
+on the sheet.  Those are read the same way (blank_bubbles_on).
+
 Plan numbers are read a few ways and the reading the program can confirm wins:
 a plan in the Standard Plans book, on the Standard Plans List or among the
-Revised Standard Plans.  set_known() gives it those numbers for the job.
+Revised Standard Plans.  set_known() gives it those numbers for the job.  A
+bubble that seems to hold a plan number that can't be read is kept as
+"unread", so the review can point it out instead of dropping it.
 """
+import bisect
 import itertools
 import re
 from collections import Counter
@@ -18,7 +25,7 @@ from collections import Counter
 import numpy as np
 import pymupdf as fitz
 
-from .util import is_id, norm_id, ocr_array, page_key
+from .util import disp, is_id, norm_id, ocr_array, page_key, picture_areas, undisp
 
 ID_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-"
 # Characters OCR mixes up in the plan numbers' CAD lettering.
@@ -41,15 +48,17 @@ def set_known(known, preferred):
 
 
 # --------------------------------------------------------- finding them --
-def raster_bubbles(page):
-    """Bubbles in the picture of a page: [dict(rect, div)] in displayed
-    coordinates, `div` being the dividing line (x0, x1, y)."""
+def raster_bubbles(page, clip=None):
+    """Bubbles in the picture of a page (or of the part of it in `clip`, a
+    displayed rect): [dict(rect, div)] in displayed coordinates, `div` being
+    the dividing line (x0, x1, y)."""
     W, H = page.rect.width, page.rect.height
     dpi = int(min(100, 3600 * 72 / max(W, H)))
-    pix = page.get_pixmap(dpi=dpi, colorspace=fitz.csGRAY, annots=False)
+    pix = page.get_pixmap(dpi=dpi, colorspace=fitz.csGRAY, annots=False, clip=clip)
     a = np.frombuffer(pix.samples, np.uint8).reshape(pix.h, pix.w) < 128
     h, w = a.shape
     s = 72.0 / dpi
+    ox, oy = pix.x * s, pix.y * s                   # where the picture starts on the page
     # bubble sizes: 1.2 % to 6 % of the sheet width across, like the drawn ones
     rmin, rmax = 0.006 * W / s, 0.03 * W / s
     ad = a.copy()                                   # a pixel of slack all round
@@ -122,9 +131,92 @@ def raster_bubbles(page):
     out = []
     for _cov, c, yc, r, y in keep:
         half = np.sqrt(max(r * r - (y - yc) ** 2, 0))
-        out.append(dict(rect=fitz.Rect((c - r) * s, (yc - r) * s, (c + r) * s, (yc + r) * s),
-                        div=((c - half) * s, (c + half) * s, y * s)))
+        out.append(dict(rect=fitz.Rect((c - r) * s + ox, (yc - r) * s + oy, (c + r) * s + ox, (yc + r) * s + oy),
+                        div=((c - half) * s + ox, (c + half) * s + ox, y * s + oy)))
     return out
+
+
+def vector_shapes(page, drawings=None):
+    """The bubble-sized circles drawn on a page (unrotated rects) and its
+    horizontal lines (displayed (x0, x1, y)): a plan bubble is a circle with
+    a line across its middle."""
+    W = page.rect.width
+    rm = page.rotation_matrix
+    ma, mb, mc, md, me, mf = rm.a, rm.b, rm.c, rm.d, rm.e, rm.f
+    circles, hsegs = [], []
+    for d in (page.get_drawings() if drawings is None else drawings):
+        it = d["items"]
+        if len(it) >= 4 and all(i[0] == "c" for i in it):
+            r = d["rect"]
+            dr = disp(page, r)
+            if 0.008 * W < dr.width < 0.06 * W and abs(r.width - r.height) < max(2, 0.06 * r.width):
+                if not any(abs(r.x0 - u.x0) < 1.5 and abs(r.y0 - u.y0) < 1.5 and abs(r.x1 - u.x1) < 1.5 for u in circles):
+                    circles.append(fitz.Rect(r))
+        for i in it:
+            if i[0] == "l":
+                p, q = i[1], i[2]
+                ax, ay = ma * p.x + mc * p.y + me, mb * p.x + md * p.y + mf
+                bx, by = ma * q.x + mc * q.y + me, mb * q.x + md * q.y + mf
+                if abs(ay - by) < 0.6 and abs(ax - bx) > 3:
+                    hsegs.append((min(ax, bx), max(ax, bx), (ay + by) / 2))
+    return circles, hsegs
+
+
+def divider_of(dc, hsegs):
+    """The line across the middle of a circle (displayed rect), or None."""
+    cy, w = (dc.y0 + dc.y1) / 2, dc.width
+    return next(((x0, x1, y) for x0, x1, y in hsegs
+                 if abs(y - cy) < 0.25 * w and x0 >= dc.x0 - 1 and x1 <= dc.x1 + 1 and (x1 - x0) > 0.6 * w), None)
+
+
+class _Points:
+    """Points (unrotated) to ask quickly whether any falls inside a circle."""
+
+    def __init__(self, pts):
+        self.pts = sorted((p.x, p.y) for p in pts)
+        self.xs = [p[0] for p in self.pts]
+
+    def in_circle(self, r):
+        """Any point inside the circle drawn in rect r (unrotated)."""
+        cx, cy, rad = (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, max(r.width, r.height) / 2
+        lo, hi = bisect.bisect_left(self.xs, cx - rad), bisect.bisect_right(self.xs, cx + rad)
+        return any((x - cx) ** 2 + (y - cy) ** 2 < rad * rad for x, y in self.pts[lo:hi])
+
+
+def blank_bubbles_on(page, shapes=None, text_points=None):
+    """Plan bubbles on a page that has a text layer, but with no text in them:
+    drawn circles whose letters are lines, or bubbles in a picture pasted on
+    the sheet.  The text layer can't tell what they say, so they're read the
+    way bubbles on a scan are.  Returns (read, unread): read like
+    bubbles_on(), unread like unread_on().  `shapes`: vector_shapes() of the
+    page and `text_points`: the middle of every character of its text layer
+    (unrotated), when the caller has them already.  Kept per page."""
+    key = (page_key(page), len(KNOWN), "blank")
+    if key in _CACHE:
+        return _CACHE[key]
+    circles, hsegs = shapes if shapes is not None else vector_shapes(page)
+    if text_points is None:
+        text_points = [fitz.Point((w[0] + w[2]) / 2, (w[1] + w[3]) / 2) for w in page.get_text("words") if w[4].strip()]
+    pts = _Points(text_points)
+    cands = []
+    for c in circles:
+        if pts.in_circle(c):
+            continue                                # the text layer says what's in it
+        dc = disp(page, c)
+        div = divider_of(dc, hsegs)
+        if div is not None:
+            cands.append(dict(rect=dc, div=div))
+    drawn = [disp(page, c) for c in circles]
+    for area in picture_areas(page):
+        for b in raster_bubbles(page, clip=area):
+            mid = (b["rect"].tl + b["rect"].br) / 2
+            if (not area.contains(mid) or any(c["rect"].contains(mid) for c in cands)
+                    or any(d.contains(mid) for d in drawn) or pts.in_circle(undisp(page, b["rect"]))):
+                continue
+            cands.append(b)
+    got = _read_all(page, cands)
+    _keep(key, got)
+    return got
 
 
 # --------------------------------------------------------- reading them --
@@ -385,21 +477,54 @@ def read_detail(images):
 def bubbles_on(page):
     """The plan bubbles on a scanned page, read: [dict(rect, div, id, id_rect,
     detail, detail_rect)], displayed coordinates.  Kept per page."""
+    return _scanned(page)[0]
+
+
+def unread_on(page):
+    """Bubbles on a scanned page that seem to hold a plan number OCR couldn't
+    read: [dict(rect, div, raws)], displayed coordinates."""
+    return _scanned(page)[1]
+
+
+def _scanned(page):
     key = (page_key(page), len(KNOWN))
-    if key in _CACHE:
-        return _CACHE[key]
-    out = []
-    for b in raster_bubbles(page):
+    if key not in _CACHE:
+        _keep(key, _read_all(page, raster_bubbles(page)))
+    return _CACHE[key]
+
+
+def _keep(key, got):
+    _CACHE[key] = got
+    if len(_CACHE) > 64:
+        _CACHE.pop(next(iter(_CACHE)))
+
+
+def _read_all(page, cands):
+    """Read the bubbles found: (read, unread)."""
+    read, unread = [], []
+    for b in cands:
         parts = _parts(page, b)
         top = {s: parts[s][0][0] for s in parts}
         bottom = {s: parts[s][1][0] for s in parts}
-        pid, _raws = read_plan_number(top)
+        pid, raws = read_plan_number(top)
         if not pid:
+            if _plan_like(raws):
+                unread.append(dict(rect=b["rect"], div=b["div"], raws=raws))
             continue
         det = read_detail(bottom)
-        out.append(dict(rect=b["rect"], div=b["div"], id=pid, id_rect=parts["ring"][0][1] or parts["cut"][0][1],
-                        detail=det, detail_rect=parts["ring"][1][1]))
-    _CACHE[key] = out
-    if len(_CACHE) > 64:
-        _CACHE.pop(next(iter(_CACHE)))
-    return out
+        read.append(dict(rect=b["rect"], div=b["div"], id=pid, id_rect=parts["ring"][0][1] or parts["cut"][0][1],
+                         detail=det, detail_rect=parts["ring"][1][1]))
+    return read, unread
+
+
+def _plan_like(raws):
+    """Whether OCR made something like a plan number of a bubble's top part
+    (three or more letters and digits, with both), at least twice: a plan
+    bubble it couldn't read, not a section or detail marker ("A", "3").  I, L
+    and O don't count as letters: OCR makes them of stray lines and curves."""
+    n = 0
+    for raw in raws:
+        t = re.sub(r"[^A-Z0-9]", "", raw.upper())
+        if len(t) >= 3 and re.search(r"[A-HJKMNP-Z]", t) and re.search(r"[0-9]", t):
+            n += 1
+    return n >= 2

@@ -111,9 +111,17 @@ class Job:
             if self.scope == "all" else "title and structure sheets"
         lst = (f", the Standard Plans List ({c['list_pages']} page{'s' if c['list_pages'] != 1 else ''})"
                if c["list_pages"] else "")
-        return (f"Going in: {c['sheets']} {what}{lst} and {c['plans']} standard plans "
+        text = (f"Going in: {c['sheets']} {what}{lst} and {c['plans']} standard plans "
                 f"({c['g3']} called out by the {self.plan.sheet_word}, {c['g4']} by other standard plans"
                 + (f", {c['g5']} you added" if c['g5'] else "") + ").")
+        unread = self.plan.unread_items()
+        if unread:
+            n = len(unread)
+            where = list(dict.fromkeys(u["where"] for u in unread))
+            text += (f" {n} bubble{'s' if n != 1 else ''} on {', '.join(where[:6])}{', ...' if len(where) > 6 else ''} "
+                     f"seem{'s' if n == 1 else ''} to hold a plan number that couldn't be read: check "
+                     f"{'it' if n == 1 else 'them'} on the check sheet.")
+        return text
 
     def out_path(self):
         what = ("SelectedSheets" if self.sheets else "PlanSet") if self.scope == "all" else "StructurePlans"

@@ -8,7 +8,7 @@ import numpy as np
 import pymupdf as fitz
 
 from .book import _corner_text_id, _ocr_candidates
-from .util import (Log, disp, file_key, lines_of, load_cache, ocr_array,
+from .util import (Log, disp, file_key, has_text, lines_of, load_cache, ocr_array,
                    ocr_pixmap, ocr_tsv_words, save_cache, undisp)
 
 ADDENDUM_RE = re.compile(r"ADDENDUM\s+No\.?\s*(\d+)", re.I)
@@ -139,7 +139,7 @@ class ContractPlans:
             return int(st), int(tt), sd, td
         return None, None, None, None
 
-    CACHE_FORMAT = 2      # bump when the cached readings change shape or meaning
+    CACHE_FORMAT = 3      # bump when the cached readings change shape or meaning
 
     def _read_sheets(self):
         key = file_key(self.path)
@@ -228,7 +228,7 @@ class ContractPlans:
                 ns = [n for n, m in _int_pairs(t) if m == self.total and 1 <= n <= self.total]
                 if ns:
                     self.sheet_of_page[pg], self.sheet_how[pg] = max(ns), "pair"
-                elif len(t.strip()) < 50:                  # scanned sheet: OCR its sheet box
+                elif len(t.strip()) < 50 or not has_text(page):   # a scan (maybe with a stamp): OCR its sheet box
                     n = self._ocr_sheet_number(page)
                     if n:
                         self.sheet_of_page[pg], self.sheet_how[pg] = n, "ocr"

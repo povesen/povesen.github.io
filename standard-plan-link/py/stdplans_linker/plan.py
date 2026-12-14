@@ -13,7 +13,7 @@ import re
 from collections import OrderedDict
 
 from .callouts import PageCallouts, detail_core, title_block_lines
-from .util import Log, file_key, has_text, load_cache, save_cache
+from .util import Log, file_key, has_text, load_cache, save_cache, undisp
 
 
 def detail_key(detail):
@@ -61,6 +61,7 @@ class Plan:
         self.extra = []             # plans the user chose to include as well
         self._sheet_found = {}      # sheet -> (counted, not counted) callouts
         self._plan_found = {}       # plan -> (counted, not counted) callouts
+        self.unread = {}            # ("S", sheet) or ("P", plan) -> bubbles that couldn't be read
         self._read_sheets()
         self.set_extra(extra)
 
@@ -116,7 +117,8 @@ class Plan:
     def _collect(self, page, where, key, exclude=None):
         """(counted, not counted) callouts on a page."""
         counted, ignored = [], []
-        for c in PageCallouts(page).find(exclude=exclude):
+        pc = PageCallouts(page)
+        for c in pc.find(exclude=exclude):
             g = dict(where=where, key=key, id=c["id"], line=c["line"], rect=c["rect"], kind=c["kind"],
                      xregion=c.get("xregion"), raw=c.get("raw"), line_rect=c.get("line_rect"), callout=c)
             if not c["ctx"]:
@@ -125,7 +127,16 @@ class Plan:
                 ignored.append(dict(g, why="crossed out"))
             else:
                 counted.append(c)
+        self.unread[key] = [dict(where=where, key=key, rect=undisp(page, b["rect"]), kind="bubble",
+                                 crossed=pc._crossed(undisp(page, b["rect"])))
+                            for b in pc.unread]
         return counted, ignored
+
+    def unread_items(self):
+        """Bubbles on the pages going in that seem to hold a plan number OCR
+        couldn't read (not in crossed-out areas): the review points them out."""
+        keys = [("S", s) for s in self.sheets] + [("P", p) for p in self.plans]
+        return [u for k in keys for u in self.unread.get(k, []) if not u["crossed"]]
 
     def _leave_out(self, pid, why, by):
         e = self.left_out.setdefault(pid, dict(why=why, by=[]))
@@ -305,6 +316,9 @@ class Plan:
                                   region=list(region) if region is not None else None, label=label,
                                   raw=c.get("raw"), line=c.get("line"),
                                   line_rect=list(c["line_rect"]) if c.get("line_rect") is not None else None))
+        for u in self.unread_items():
+            add("Not read", u["key"], u, f"{u['where']}: a bubble that seems to hold a plan number, but it couldn't be "
+                "read. Check it: it may call out a standard plan")
         for c in self.s_callouts:
             if c["id"] in self.left_out:
                 add("Left out", ("S", c["sheet"]), c, f"Sheet {c['sheet']}: {c['id']} - {self.left_out[c['id']]['why']}")
@@ -421,6 +435,14 @@ class Plan:
                 reason = ("plan numbers used as labels: no 'Standard Plan' before them and not in a plan bubble"
                           if why == "look-alike" else "inside a crossed-out detail")
                 L.append(f"   {where}: {', '.join(ids)} - {reason}")
+        unread = OrderedDict()
+        for u in self.unread_items():
+            unread[u["where"]] = unread.get(u["where"], 0) + 1
+        if unread:
+            L.append("")
+            L.append("BUBBLES THAT COULDN'T BE READ (they seem to hold a plan number; check them on the check sheet)")
+            for where, n in unread.items():
+                L.append(f"   {where}: {n} bubble{'s' if n != 1 else ''}")
         notes = self._contract_notes() + list(self.spl.notes) + list(self.notes) + list(self.rsp_notes)
         if notes:
             L.append("")

@@ -33,37 +33,33 @@ class PageCallouts:
         self.universe = universe              # plan IDs worth looking for (None: any ID)
         self.W, self.H = page.rect.width, page.rect.height
         drawings = page.get_drawings()
-        rm = page.rotation_matrix
-        ma, mb, mc, md, me, mf = rm.a, rm.b, rm.c, rm.d, rm.e, rm.f
         self.xregions = long_x_regions(page, drawings)
-        self.circles, self.hsegs = [], []
-        for d in drawings:
-            it = d["items"]
-            if len(it) >= 4 and all(i[0] == "c" for i in it):
-                r = d["rect"]
-                dr = disp(page, r)
-                if 0.008 * self.W < dr.width < 0.06 * self.W and abs(r.width - r.height) < max(2, 0.06 * r.width):
-                    if not any(abs(r.x0 - u.x0) < 1.5 and abs(r.y0 - u.y0) < 1.5 and abs(r.x1 - u.x1) < 1.5 for u in self.circles):
-                        self.circles.append(fitz.Rect(r))
-            for i in it:
-                if i[0] == "l":
-                    p, q = i[1], i[2]
-                    ax, ay = ma * p.x + mc * p.y + me, mb * p.x + md * p.y + mf
-                    bx, by = ma * q.x + mc * q.y + me, mb * q.x + md * q.y + mf
-                    if abs(ay - by) < 0.6 and abs(ax - bx) > 3:
-                        self.hsegs.append((min(ax, bx), max(ax, bx), (ay + by) / 2))
-        # On a scan the bubbles are found in the picture and read on their own.
-        self.scan_bubbles = [] if has_text(page) else scan.bubbles_on(page)
+        circles, hsegs = scan.vector_shapes(page, drawings)
+        self.circles, self.hsegs = list(circles), list(hsegs)
+        # Bubbles read by OCR, on their own: on a scan, all of them (found in
+        # the picture); on a page with text, the ones with no text in them
+        # (letters drawn as lines, or in a picture pasted on the sheet).
+        # Bubbles that seem to hold a plan number that can't be read are kept
+        # in `unread` for the review.
+        self.text_layer = has_text(page)
+        if self.text_layer:
+            text_lines = self._text_layer_lines()
+            mids = [fitz.Point((c["bbox"][0] + c["bbox"][2]) / 2, (c["bbox"][1] + c["bbox"][3]) / 2)
+                    for ln in text_lines for c in ln["chars"] if not c["c"].isspace()]
+            self.scan_bubbles, self.unread = scan.blank_bubbles_on(page, (circles, hsegs), mids)
+        else:
+            self.scan_bubbles, self.unread = scan.bubbles_on(page), scan.unread_on(page)
         for b in self.scan_bubbles:
             self.circles.append(undisp(page, b["rect"]))
             self.hsegs.append(b["div"])
         self._words = None
         self._above, self._boxes = {}, None
-        self.lines = self._raw_lines()
+        if self.text_layer:
+            self.lines = text_lines + self._bubble_lines()
+        else:
+            self.lines = self._ocr_raw_lines()
 
-    def _raw_lines(self):
-        if not has_text(self.page):
-            return self._ocr_raw_lines()
+    def _text_layer_lines(self):
         out = []
         for b in self.page.get_text("rawdict")["blocks"]:
             for l in b.get("lines", []):
@@ -74,38 +70,56 @@ class PageCallouts:
                 out.append(dict(text=text, chars=chars, r=fitz.Rect(l["bbox"]), d=disp(self.page, l["bbox"])))
         return out
 
+    def _line(self, words):
+        """A line made of OCR words [(displayed rect, text)], with a box per
+        character (spread evenly over each word), so the ID search works the
+        same as on a text layer."""
+        chars = []
+        for k, (r, t) in enumerate(words):
+            if k:
+                pr = words[k - 1][0]
+                chars.append(dict(c=" ", bbox=tuple(undisp(self.page, fitz.Rect(pr.x1, r.y0, max(pr.x1, r.x0), r.y1)))))
+            n = max(1, len(t))
+            for j, ch in enumerate(t):
+                cr = fitz.Rect(r.x0 + j * r.width / n, r.y0, r.x0 + (j + 1) * r.width / n, r.y1)
+                chars.append(dict(c=ch, bbox=tuple(undisp(self.page, cr))))
+        d = fitz.Rect(words[0][0])
+        for r, _t in words[1:]:
+            d |= r
+        return dict(text="".join(c["c"] for c in chars), chars=chars, r=undisp(self.page, d), d=d)
+
+    def _bubble_lines(self):
+        """The plan number and detail of each bubble read on its own, as lines."""
+        out = []
+        for b in self.scan_bubbles:
+            out.append(self._line([(fitz.Rect(b["id_rect"]), b["id"])]))
+            if b["detail"] and b["detail_rect"] is not None:
+                out.append(self._line([(fitz.Rect(b["detail_rect"]), b["detail"])]))
+        return out
+
+    def _bubble_words(self):
+        """The same as words (unrotated x0, y0, x1, y1, text), for a page whose
+        own words don't include them (a page with a text layer)."""
+        out = []
+        for b in self.scan_bubbles:
+            for t, r in ((b["id"], b["id_rect"]), (b["detail"], b["detail_rect"])):
+                if t and r is not None:
+                    u = undisp(self.page, fitz.Rect(r))
+                    out.append((u.x0, u.y0, u.x1, u.y1, t))
+        return out
+
     def _ocr_raw_lines(self):
-        """Lines from OCR with a box per character (spread evenly over each
-        word), so the ID search works the same as on a text layer.  What OCR
-        made of the bubbles is replaced by the bubbles read on their own."""
+        """Lines from OCR.  What OCR made of the bubbles is replaced by the
+        bubbles read on their own."""
         out = []
         inside = [fitz.Rect(b["rect"]) for b in self.scan_bubbles]
-
-        def line(words):
-            chars = []
-            for k, (r, t) in enumerate(words):
-                if k:
-                    pr = words[k - 1][0]
-                    chars.append(dict(c=" ", bbox=tuple(undisp(self.page, fitz.Rect(pr.x1, r.y0, max(pr.x1, r.x0), r.y1)))))
-                n = max(1, len(t))
-                for j, ch in enumerate(t):
-                    cr = fitz.Rect(r.x0 + j * r.width / n, r.y0, r.x0 + (j + 1) * r.width / n, r.y1)
-                    chars.append(dict(c=ch, bbox=tuple(undisp(self.page, cr))))
-            d = fitz.Rect(words[0][0])
-            for r, _t in words[1:]:
-                d |= r
-            return dict(text="".join(c["c"] for c in chars), chars=chars, r=undisp(self.page, d), d=d)
         for words in scan.repaired_words(ocr_lines(self.page)):
             words = [(r, t) for r, t in words
                      if not any(b.contains((fitz.Rect(r).tl + fitz.Rect(r).br) / 2) for b in inside)]
             if words:
-                out.append(line(words))
+                out.append(self._line(words))
         self._join_std_pieces(out)
-        for b in self.scan_bubbles:
-            out.append(line([(fitz.Rect(b["id_rect"]), b["id"])]))
-            if b["detail"] and b["detail_rect"] is not None:
-                out.append(line([(fitz.Rect(b["detail_rect"]), b["detail"])]))
-        return out
+        return out + self._bubble_lines()
 
     def _join_std_pieces(self, lines):
         """OCR can cut one row of a note into pieces: "see Standard Plans" |
@@ -214,7 +228,7 @@ class PageCallouts:
                         continue                  # below the divider: the detail name, not a plan
                     det = []
                     if self._words is None:
-                        self._words = page_words(self.page)
+                        self._words = page_words(self.page) + (self._bubble_words() if self.text_layer else [])
                     for w in self._words:
                         wc = fitz.Point((w[0] + w[2]) / 2, (w[1] + w[3]) / 2)
                         if not circ.contains(wc):

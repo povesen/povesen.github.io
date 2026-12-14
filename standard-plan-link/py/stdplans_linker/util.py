@@ -220,11 +220,83 @@ def undisp(page, rect):
     return fitz.Rect(rect) * _mats(page)[1]
 
 
+_HAS_TEXT = {}
+
+
 def has_text(page, minimum=100):
-    """True when the page has a real text layer (not a scan or outlined text)."""
-    t = page.get_text()
-    t = t.replace("Return to Table of Contents", "")
-    return len(t.strip()) >= minimum
+    """True when the page's text layer can be read for its callouts; False when
+    the page has to be read as a picture, by OCR (a scan, or a drawing whose
+    letters are lines).
+
+    The text may be invisible: CAD prints often draw the letters as lines and
+    lay the words over them as invisible text, and that's as good as visible
+    text.  A page counts as a picture when
+      - it has under `minimum` characters of text,
+      - its text is only around the edges (the border, the title block, a
+        stamp), with hardly any in the drawing itself, or
+      - one picture covers most of it (a scan) and hardly any of the text in
+        the drawing is visible: text over a scan is a stamp, or invisible OCR
+        text added to the scan, which reads plan bubbles poorly."""
+    key = (page_key(page), minimum)
+    got = _HAS_TEXT.get(key)
+    if got is None:
+        got = _HAS_TEXT[key] = _has_text(page, minimum)
+        if len(_HAS_TEXT) > 4096:
+            _HAS_TEXT.pop(next(iter(_HAS_TEXT)))
+    return got
+
+
+def _has_text(page, minimum):
+    tp = page.get_textpage(flags=fitz.TEXTFLAGS_TEXT)     # read once, used three ways
+    t = page.get_text("text", textpage=tp).replace("Return to Table of Contents", "")
+    if len(t.strip()) < minimum:
+        return False
+    W, H = page.rect.width, page.rect.height
+    rm = _mats(page)[0]
+
+    def inside(r):                                       # in the drawing: 8 % in from every edge
+        d = fitz.Rect(r) * rm
+        x, y = (d.x0 + d.x1) / 2, (d.y0 + d.y1) / 2
+        return 0.08 * W < x < 0.92 * W and 0.08 * H < y < 0.92 * H
+    if sum(len(w[4]) for w in page.get_text("words", textpage=tp) if inside(w[:4])) < minimum:
+        return False
+    if biggest_picture(page) >= 0.5:
+        seen = 0
+        for b in page.get_text("dict", textpage=tp)["blocks"]:
+            for l in b.get("lines", ()):
+                for s in l["spans"]:
+                    # char_flags: 16 filled, 32 stroked; neither is invisible text
+                    if s.get("char_flags", 16) & 48 and inside(s["bbox"]):
+                        seen += len(s["text"].strip())
+        if seen < minimum:
+            return False
+    return True
+
+
+def biggest_picture(page):
+    """The share of the page the biggest picture on it covers (0 to 1)."""
+    if not page.get_images():
+        return 0.0
+    full = undisp(page, page.rect)
+    area = max(full.get_area(), 1)
+    return max([(fitz.Rect(im["bbox"]) & full).get_area() / area for im in page.get_image_info()] or [0.0])
+
+
+def picture_areas(page, least=0.02):
+    """Where pictures cover part of a page (displayed rects), leaving out
+    small ones (logos, seals): under `least` of the page."""
+    if not page.get_images():
+        return []
+    full = undisp(page, page.rect)
+    out = []
+    for im in page.get_image_info():
+        u = fitz.Rect(im["bbox"]) & full
+        if u.is_empty or u.get_area() < least * full.get_area():
+            continue
+        r = disp(page, u)
+        if not any(o.contains(r) for o in out):
+            out = [o for o in out if not r.contains(o)] + [r]
+    return out
 
 
 _OCR_LINES = {}
@@ -252,7 +324,7 @@ def page_key(page):
 def forget_pages(path=None):
     """Drop what the caches hold for the pages of `path` (or everything)."""
     from . import scan
-    for cache in (_OCR_LINES, scan._CACHE):
+    for cache in (_OCR_LINES, _HAS_TEXT, scan._CACHE):
         for k in [k for k in cache if path is None or k[0][1] == path]:
             del cache[k]
 
