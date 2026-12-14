@@ -69,6 +69,10 @@ button{font:inherit}
 .name{display:block;color:var(--soft);font-size:15px;overflow-wrap:anywhere}
 .slot.ok .name{color:var(--ink)}
 .pick{font-weight:600;color:var(--blue);white-space:nowrap}
+.slot.book{cursor:default}
+.slot select{display:block;font:inherit;font-size:16px;font-weight:600;margin:6px 0 2px;padding:7px 8px;min-height:44px;max-width:100%;border:1.5px solid var(--ink);border-radius:4px;background:var(--paper);color:var(--ink)}
+.addpdf{position:relative;display:inline-grid;place-items:center;min-height:44px;cursor:pointer}
+.linkbtn{background:none;border:0;padding:0 4px;margin-left:6px;min-height:32px;color:var(--blue);font:inherit;font-weight:600;cursor:pointer}
 .opts{margin-top:18px;display:grid;gap:14px}
 .seg{display:inline-grid;grid-template-columns:1fr 1fr;border:1.5px solid var(--ink);border-radius:999px;overflow:hidden;background:var(--paper)}
 .seg label{position:relative;padding:10px 18px;min-height:44px;display:grid;place-items:center;cursor:pointer;font-weight:600}
@@ -97,9 +101,11 @@ button{font:inherit}
     <label class="slot" data-k="plans"><span class="num">1</span>
       <span><span class="what">Contract plans</span><span class="name">No file chosen</span></span>
       <span class="pick">Choose PDF</span><input type="file" accept=".pdf,application/pdf" aria-label="Contract plans PDF"></label>
-    <label class="slot" data-k="book"><span class="num">2</span>
-      <span><span class="what">Standard Plans</span><span class="name">No file chosen</span></span>
-      <span class="pick">Choose PDF</span><input type="file" accept=".pdf,application/pdf" aria-label="Standard Plans PDF"></label>
+    <div class="slot book" data-k="book" id="slotBook"><span class="num">2</span>
+      <span><label class="what" for="bookSel">Standard Plans</label>
+        <select id="bookSel"></select>
+        <span class="name"><span id="bookNote"></span><button class="linkbtn" id="bookRemove" hidden>Remove</button></span></span>
+      <label class="pick addpdf">Add PDF<input type="file" id="bookAdd" accept=".pdf,application/pdf" aria-label="Add a Standard Plans PDF"></label></div>
     <label class="slot" data-k="sp"><span class="num">3</span>
       <span><span class="what">Special Provisions (Optional)</span><span class="name">No file chosen</span></span>
       <span class="pick">Choose PDF</span><input type="file" accept=".pdf,application/pdf" aria-label="Special Provisions PDF (optional)"></label>
@@ -225,9 +231,9 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem("spl." + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem("spl." + k, JSON.stringify(v)); } catch (e) { /* no storage here */ } },
 };
-const files = { plans: null, sp: null, book: null };
+const files = { plans: null, sp: null };
 const out = { pdf: null, sheet: null };
-let worker = null, ready = false, busy = false, pending = null, t0 = 0, timer = 0, lock = null, loadText = "";
+let worker = null, ready = false, busy = false, pending = null, t0 = 0, timer = 0, lock = null, loadText = "", dl = null;
 
 const mb = (n) => n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + " MB" : Math.max(1, Math.round(n / 1e3)) + " KB";
 const clock = (s) => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
@@ -245,7 +251,7 @@ const samsungBrowser = /SamsungBrowser/i.test(navigator.userAgent);
 const saveLabel = !canShareFiles ? "Download" : ios ? "Save to Files" : "Save to Downloads";
 
 // ---- form
-for (const slot of document.querySelectorAll(".slot")) {
+for (const slot of document.querySelectorAll("label.slot")) {
   const input = slot.querySelector("input");
   input.addEventListener("change", () => {
     const f = input.files && input.files[0];
@@ -269,6 +275,131 @@ $("reviewopt").addEventListener("change", () => store.set("review", $("reviewopt
 $("indexopt").addEventListener("change", () => store.set("index", $("indexopt").checked));
 $("bakeopt").addEventListener("change", () => store.set("bake", $("bakeopt").checked));
 $("sheetopt").addEventListener("change", () => store.set("sheet", $("sheetopt").checked));
+
+// ---- the Standard Plans: a built-in edition (books.json; downloaded the first time it's used, then kept)
+// or a PDF added on this device. Both are kept in the spl-books cache, which page updates don't touch.
+const BOOKS = "spl-books";
+let catalog = [];
+const partUrl = (p) => new URL(p.url, location.href).href;
+const addedUrl = (name) => new URL("added-books/" + encodeURIComponent(name), location.href).href;
+const edOf = (v) => catalog.find((b) => "ed:" + b.edition === v);
+const booksCache = () => caches.open(BOOKS);
+
+async function isSaved(b) {
+  const c = await booksCache();
+  for (const p of b.parts) if (!(await c.match(partUrl(p)))) return false;
+  return true;
+}
+async function fillBooks() {
+  let names = [];
+  try {
+    names = (await (await booksCache()).keys()).map((r) => r.url).filter((u) => u.includes("/added-books/"))
+      .map((u) => decodeURIComponent(u.split("/added-books/")[1])).sort();
+  } catch (e) { /* no storage here */ }
+  const sel = $("bookSel"), want = store.get("book", "");
+  sel.textContent = "";
+  for (const [label, list] of [["Built in", catalog.map((b) => ["ed:" + b.edition, `${b.edition} edition`])],
+                               ["Added", names.map((n) => ["add:" + n, n.replace(/\.pdf$/i, "")])]]) {
+    if (!list.length) continue;
+    const g = el("optgroup");
+    g.label = label;
+    for (const [v, t] of list) { const o = el("option", "", t); o.value = v; g.append(o); }
+    sel.append(g);
+  }
+  const values = [...sel.options].map((o) => o.value);
+  sel.value = values.includes(want) ? want : (values[0] || "");
+  await bookNote();
+}
+async function bookNote() {
+  const v = $("bookSel").value, b = edOf(v);
+  let text = "Tap Add PDF to add one.", saved = false;
+  if (v.startsWith("add:")) { text = "Added by you"; saved = true; }
+  else if (b) { saved = await isSaved(b).catch(() => false); text = saved ? "On this device" : `Downloads once: ${mb(b.size)}`; }
+  $("slotBook").classList.toggle("ok", !!v);
+  $("bookNote").textContent = text;
+  $("bookRemove").hidden = !saved;
+}
+async function loadBooks() {
+  try { const r = await fetch("books.json"); if (r.ok) catalog = (await r.json()).books || []; }
+  catch (e) { /* offline before the list was ever saved */ }
+  await fillBooks();
+}
+// The book for a run: from this device, or downloaded now and kept.
+async function getBook(v, onProgress, signal) {
+  const c = await booksCache();
+  if (v.startsWith("add:")) {
+    const name = v.slice(4), r = await c.match(addedUrl(name));
+    if (!r) throw new Error(`${name} isn't on this device anymore. Add it again.`);
+    return new File([await r.blob()], name, { type: "application/pdf" });
+  }
+  const b = edOf(v);
+  if (!b) throw new Error("Choose the Standard Plans again.");
+  const what = `the ${b.edition} Standard Plans`, blobs = [];
+  let done = 0;
+  for (const p of b.parts) {
+    let r = await c.match(partUrl(p));
+    if (!r) {
+      let res;
+      try { res = await fetch(partUrl(p), { cache: "no-store", signal }); }
+      catch (e) {
+        if (e.name === "AbortError") throw e;
+        throw new Error(`No internet. The ${b.edition} Standard Plans (${mb(b.size)}) download the first time.`);
+      }
+      if (!res.ok) throw new Error(`Couldn't download ${what} (error ${res.status}).`);
+      const reader = res.body.getReader(), chunks = [];
+      let n = 0;
+      for (;;) {
+        const { done: end, value } = await reader.read();
+        if (end) break;
+        chunks.push(value);
+        n += value.length;
+        onProgress(`Downloading ${what}`, done + n, b.size);
+      }
+      if (n !== p.size) throw new Error(`${what[0].toUpperCase() + what.slice(1)} didn't download completely. Try again.`);
+      try { await c.put(partUrl(p), new Response(new Blob(chunks))); }
+      catch (e) { throw new Error(`Not enough space on this device for ${what}.`); }
+      r = await c.match(partUrl(p));
+    }
+    done += p.size;
+    blobs.push(await r.blob());
+  }
+  return new File(blobs, `${b.edition} Standard Plans.pdf`, { type: "application/pdf" });
+}
+$("bookSel").addEventListener("change", () => {
+  store.set("book", $("bookSel").value);
+  $("slotBook").classList.remove("missing");
+  $("formmsg").hidden = true;
+  bookNote();
+});
+$("bookAdd").addEventListener("change", async () => {
+  const input = $("bookAdd"), f = input.files && input.files[0];
+  input.value = "";
+  if (!f) return;
+  $("bookNote").textContent = "Saving…";
+  $("bookRemove").hidden = true;
+  try {
+    await (await booksCache()).put(addedUrl(f.name), new Response(f, { headers: { "Content-Type": "application/pdf" } }));
+    store.set("book", "add:" + f.name);
+  } catch (e) {
+    $("bookNote").textContent = "Couldn't save it on this device. Not enough space?";
+    return;
+  }
+  $("formmsg").hidden = true;
+  await fillBooks();
+});
+$("bookRemove").addEventListener("click", async () => {
+  const v = $("bookSel").value;
+  if (busy || !v) return;
+  const c = await booksCache();
+  if (v.startsWith("add:")) {
+    if (!confirm(`Remove ${v.slice(4)} from this device?`)) return;
+    await c.delete(addedUrl(v.slice(4)));
+  } else {
+    for (const p of edOf(v).parts) await c.delete(partUrl(p));
+  }
+  await fillBooks();
+});
+loadBooks();
 
 // ---- the worker
 function startWorker() {
@@ -340,8 +471,8 @@ function log(...lines) {
 }
 
 // ---- a run
-function start() {
-  const missing = Object.keys(files).filter((k) => k !== "sp" && !files[k]);     // the Special Provisions are optional
+async function start() {
+  const missing = (files.plans ? [] : ["plans"]).concat($("bookSel").value ? [] : ["book"]);   // the Special Provisions are optional
   document.querySelectorAll(".slot").forEach((s) => s.classList.toggle("missing", missing.includes(s.dataset.k)));
   if (missing.length) {
     $("formmsg").textContent = "Choose the Contract plans and Standard Plans first.";
@@ -360,10 +491,29 @@ function start() {
   clearInterval(timer);
   timer = setInterval(() => { $("elapsed").textContent = clock((Date.now() - t0) / 1000) + " so far"; }, 1000);
   keepAwake(true);
-  const msg = { cmd: "prepare", plans: files.plans, sp: files.sp, book: files.book, scope: scope(),
+  $("run").scrollIntoView({ behavior: "smooth", block: "start" });
+  let book;
+  dl = new AbortController();
+  try {
+    book = await getBook($("bookSel").value, (stage, k, n) => {
+      $("stage").textContent = `${stage}: ${mb(k)} of ${mb(n)}`;
+      $("bar").style.width = Math.min(100, 100 * k / n) + "%";
+    }, dl.signal);
+  } catch (e) {
+    dl = null;
+    if (e && e.name === "AbortError") return;                // Stop: already shown
+    fail(e && e.message ? e.message : String(e));
+    bookNote();
+    return;
+  }
+  dl = null;
+  if (!busy) return;
+  bookNote();                                                // "On this device" after a download
+  $("stage").textContent = ready ? "Starting" : "Loading the PDF engine";
+  $("bar").style.width = "0%";
+  const msg = { cmd: "prepare", plans: files.plans, sp: files.sp, book, scope: scope(),
                 range: scope() === "all" ? $("range").value.trim() : "" };
   if (ready) worker.postMessage(msg); else pending = msg;
-  $("run").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 // ---- the review: what won't go in, each with a box to tick to put it in after all
@@ -508,7 +658,7 @@ document.addEventListener("visibilitychange", () => { if (busy && document.visib
 $("build").addEventListener("click", start);
 $("ok").addEventListener("click", () => build(ticked()));
 $("cancel").addEventListener("click", () => { busy = false; clearInterval(timer); $("run").hidden = true; $("build").disabled = false; recycle(); });
-$("stop").addEventListener("click", () => { recycle(); fail("Stopped. Nothing was saved."); });
+$("stop").addEventListener("click", () => { if (dl) dl.abort(); else recycle(); fail("Stopped. Nothing was saved."); });
 $("again").addEventListener("click", () => { $("run").hidden = true; window.scrollTo({ top: 0, behavior: "smooth" }); });
 $("back").addEventListener("click", () => { $("run").hidden = true; window.scrollTo({ top: 0, behavior: "smooth" }); });
 $("outPdf").querySelector(".save").addEventListener("click", () => save("pdf"));

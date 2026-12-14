@@ -1,0 +1,114 @@
+{
+ "books": [
+  {
+   "edition": "2026",
+   "size": 127943944,
+   "sha256": "06e282d24f84a567e78611cdb75960507db4491c7d50d59b49915c05871631cb",
+   "parts": [
+    {
+     "url": "books/2026.pdf.1",
+     "size": 47185920
+    },
+    {
+     "url": "books/2026.pdf.2",
+     "size": 47185920
+    },
+    {
+     "url": "books/2026.pdf.3",
+     "size": 33572104
+    }
+   ]
+  },
+  {
+   "edition": "2025",
+   "size": 91102876,
+   "sha256": "788fada6fce52540726b15d7d8234a49b41ddbdcf9e18d1ed8a971272f7b39db",
+   "parts": [
+    {
+     "url": "books/2025.pdf.1",
+     "size": 47185920
+    },
+    {
+     "url": "books/2025.pdf.2",
+     "size": 43916956
+    }
+   ]
+  },
+  {
+   "edition": "2024",
+   "size": 127398948,
+   "sha256": "d5a1ec1c3a80aab0d146b75e9a068f3b3f553352899023ca6fdd72c19c5f5f3f",
+   "parts": [
+    {
+     "url": "books/2024.pdf.1",
+     "size": 47185920
+    },
+    {
+     "url": "books/2024.pdf.2",
+     "size": 47185920
+    },
+    {
+     "url": "books/2024.pdf.3",
+     "size": 33027108
+    }
+   ]
+  },
+  {
+   "edition": "2023",
+   "size": 120675623,
+   "sha256": "376c4a622bd88cda9879e14000814c3f4c289ca66b9428d3105820a2b635b570",
+   "parts": [
+    {
+     "url": "books/2023.pdf.1",
+     "size": 47185920
+    },
+    {
+     "url": "books/2023.pdf.2",
+     "size": 47185920
+    },
+    {
+     "url": "books/2023.pdf.3",
+     "size": 26303783
+    }
+   ]
+  },
+  {
+   "edition": "2022",
+   "size": 121588741,
+   "sha256": "1a571bcda9ac4d25ffa9bf4422ca325c9b13e879d5528c668e15667e1fa64eaf",
+   "parts": [
+    {
+     "url": "books/2022.pdf.1",
+     "size": 47185920
+    },
+    {
+     "url": "books/2022.pdf.2",
+     "size": 47185920
+    },
+    {
+     "url": "books/2022.pdf.3",
+     "size": 27216901
+    }
+   ]
+  },
+  {
+   "edition": "2018",
+   "size": 115854535,
+   "sha256": "b5cc39f8bad41eebbeb141f231be98be45857af63268cd7eb566abbd8e1124b9",
+   "parts": [
+    {
+     "url": "books/2018.pdf.1",
+     "size": 47185920
+    },
+    {
+     "url": "books/2018.pdf.2",
+     "size": 47185920
+    },
+    {
+     "url": "books/2018.pdf.3",
+     "size": 21482695
+    }
+   ]
+  }
+ ]
+}
