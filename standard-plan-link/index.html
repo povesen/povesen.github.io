@@ -116,20 +116,20 @@ button{font:inherit}
       <input id="range" inputmode="text" autocomplete="off" placeholder="e.g. 10-15, 20">
       <small>Leave blank for every sheet.</small></div>
     <label class="check"><input type="checkbox" id="reviewopt" checked>
-      <span>Show what won't be included before building</span></label>
+      <span>Review before building</span></label>
     <label class="check"><input type="checkbox" id="indexopt" checked>
       <span>Add comprehensive index</span></label>
     <label class="check"><input type="checkbox" id="bakeopt" checked>
       <span>Bake in the highlights</span></label>
     <label class="check"><input type="checkbox" id="sheetopt" checked>
-      <span>Make close-up check sheet of every highlight</span></label>
+      <span>Make close-up check sheet</span></label>
   </div>
 
   <div class="row buildrow"><button class="go" id="build">Build the linked PDF</button></div>
   <p class="msg" id="formmsg" hidden></p>
-  <p class="engine" id="engine">Getting the PDF engine ready…</p>
+  <p class="engine" id="engine">Loading the PDF engine…</p>
   <p class="engine" id="installtip" hidden></p>
-  <div class="row installrow" id="installrow" hidden><button class="plain" id="installbtn">Install as an app</button></div>
+  <div class="row installrow" id="installrow" hidden><button class="plain" id="installbtn">Install app</button></div>
 </section>
 
 <style>
@@ -174,7 +174,7 @@ details pre{max-height:320px;overflow:auto;margin-top:8px}
     <h2 id="stage">Starting…</h2>
     <p class="meta" id="elapsed">0:00</p>
     <div class="bar" aria-hidden="true"><i id="bar"></i></div>
-    <p class="hint">Keep this page open and the screen on until it's done. Big plan sets take a few minutes.</p>
+    <p class="hint">Keep this page open and the screen on.</p>
     <div class="row" style="margin-top:14px"><button class="plain" id="stop">Stop</button></div>
   </div>
   <div class="review stack" id="review" hidden>
@@ -277,8 +277,8 @@ function startWorker() {
   worker.onmessage = (ev) => onMessage(ev.data);
   worker.onerror = (ev) => {
     ev.preventDefault();
-    showEngine("The PDF engine didn't start. Reload the page to try again.", true);
-    if (busy) fail("The PDF engine didn't start" + (ev.message ? ": " + ev.message : "") + ". Reload the page to try again.");
+    showEngine("The PDF engine didn't start. Reload the page.", true);
+    if (busy) fail("The PDF engine didn't start" + (ev.message ? ": " + ev.message : "") + ". Reload the page.");
   };
 }
 function showEngine(text, bad) { $("engine").textContent = text; $("engine").style.color = bad ? "var(--red)" : ""; }
@@ -286,21 +286,20 @@ function showEngine(text, bad) { $("engine").textContent = text; $("engine").sty
 function onMessage(m) {
   switch (m.kind) {
     case "loading":
-      loadText = `Getting the PDF engine ready: ${mb(m.loaded)} of about ${mb(m.total)}`;
-      showEngine(loadText + " (the first time only takes longer).");
-      if (pending) { $("stage").textContent = "Getting the PDF engine ready"; $("bar").style.width = Math.min(99, 100 * m.loaded / m.total) + "%"; }
+      loadText = `Loading the PDF engine: ${mb(m.loaded)} of about ${mb(m.total)}`;
+      showEngine(loadText);
+      if (pending) { $("stage").textContent = "Loading the PDF engine"; $("bar").style.width = Math.min(99, 100 * m.loaded / m.total) + "%"; }
       break;
     case "ready":
       ready = true;
-      showEngine("PDF engine ready." +
-        (m.offline ? " It's saved on this device, so the page also works without internet." : "") +
-        (m.idb ? "" : " (This browser won't keep what it reads between visits, so each build reads everything again.)"));
+      showEngine("PDF engine ready." + (m.offline ? " Works offline." : "") +
+        (m.idb ? "" : " (This browser can't save readings, so builds are slower.)"));
       if (pending) { const p = pending; pending = null; worker.postMessage(p); }
       break;
     case "bootfailed": {
       const why = m.offline
-        ? "There's no internet connection. The first time, the page needs the internet to get the PDF engine (about 39 MB); after that it works offline. Connect, then reload the page."
-        : "The PDF engine didn't load: " + m.error + ". Reload the page to try again.";
+        ? "No internet. The PDF engine (about 39 MB) downloads the first time. Connect, then reload."
+        : "The PDF engine didn't load: " + m.error + ". Reload the page.";
       showEngine(why, true);
       if (busy) fail(why);
       break;
@@ -328,7 +327,7 @@ function onMessage(m) {
       break;
     case "failed":
       if (m.trace && !m.expected) log("", m.trace);
-      fail(m.expected ? m.error : "Something went wrong: " + m.error + ". The details are below.");
+      fail(m.expected ? m.error : "Something went wrong: " + m.error + ". See Details.");
       recycle();
       break;
   }
@@ -355,7 +354,7 @@ function start() {
   $("run").hidden = false; $("working").hidden = false;
   $("review").hidden = $("result").hidden = $("failed").hidden = true;
   $("log").textContent = "";
-  $("stage").textContent = ready ? "Starting" : "Getting the PDF engine ready";
+  $("stage").textContent = ready ? "Starting" : "Loading the PDF engine";
   $("bar").style.width = "0%";
   t0 = Date.now();
   clearInterval(timer);
@@ -369,9 +368,9 @@ function start() {
 
 // ---- the review: what won't go in, each with a box to tick to put it in after all
 const GROUPS = [
-  ["left out", "Called out, but left out", "A sheet or a standard plan calls these out, but they were left out. The reason is under each."],
-  ["not counted", "Plan numbers not counted as callouts", "Used as labels (no \u201cStandard Plan\u201d before them, not in a plan bubble) or inside crossed-out details."],
-  ["on the list", "On the Standard Plans List, but nothing calls them out", "Tick any the job needs anyway."],
+  ["left out", "Called out, but left out", ""],
+  ["not counted", "Plan numbers not counted as callouts", "Used as labels or in crossed-out details."],
+  ["on the list", "On the Standard Plans List, but not called out", "Tick any the job needs anyway."],
 ];
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; }
 function showReview(m) {
@@ -381,7 +380,7 @@ function showReview(m) {
   const box = $("leftOut");
   box.textContent = "";
   const items = m.items || [];
-  if (!items.length) box.append(el("p", "none", "Nothing: every plan called out is going in, and every plan on the Standard Plans List is called out."));
+  if (!items.length) box.append(el("p", "none", "Nothing left out."));
   for (const [g, title, note] of GROUPS) {
     const list = items.filter((it) => it.group === g);
     if (!list.length) continue;
@@ -389,7 +388,7 @@ function showReview(m) {
     const sec = el(long ? "details" : "section", "logroup");
     const h = el("h3", "", `${title} (${list.length})`);
     if (long) { const sum = el("summary"); sum.append(h); sec.append(sum); } else sec.append(h);
-    sec.append(el("p", "", note));
+    if (note) sec.append(el("p", "", note));
     const wrap = el("div", "los");
     for (const it of list) {
       const lab = el("label", "lo" + (it.can ? "" : " off"));
@@ -431,7 +430,7 @@ function finish(m) {
   out.pdf = { name: m.pdf.name, blob: new Blob([m.pdf.data], { type: "application/pdf" }) };
   out.sheet = m.sheet ? { name: m.sheet.name, blob: new Blob([m.sheet.data], { type: "application/pdf" }) } : null;
   $("working").hidden = true; $("result").hidden = false;
-  $("resultTitle").textContent = s.problems ? "Done, but the checks found problems" : "Done";
+  $("resultTitle").textContent = s.problems ? "Done, with problems" : "Done";
   $("resultLines").innerHTML = "";
   for (const line of s.lines) {
     const li = document.createElement("li");
@@ -451,8 +450,7 @@ function finish(m) {
     box.querySelector(".share").hidden = !canShareFiles;
     box.querySelector(".save").textContent = saveLabel;
   }
-  $("saveNote").textContent = !canShareFiles ? "" : ios ? "Open in… lets you pick Acrobat. Save to Files puts it in Downloads."
-    : "Open in… lets you pick Acrobat or another app. Save to Downloads keeps a copy in your Downloads folder.";
+  $("saveNote").textContent = "";
   $("build").disabled = false;
   if (m.heapMB > 600) recycle();       // start the next build with a fresh engine
 }
@@ -481,8 +479,8 @@ function save(which) {
   a.href = url; a.download = f.name;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 120000);
-  $("saveNote").textContent = !canShareFiles ? `${f.name} is downloading.`
-    : ios ? `${f.name} goes to Downloads in the Files app.` : `${f.name} goes to your Downloads folder${samsungBrowser || android ? " (on a Samsung: My Files › Downloads)" : ""}.`;
+  $("saveNote").textContent = !canShareFiles ? "Downloading."
+    : ios ? "Saving to Files › Downloads." : `Saving to Downloads${samsungBrowser || android ? " (Samsung: My Files › Downloads)" : ""}.`;
 }
 
 async function share(which) {
@@ -528,10 +526,10 @@ function showInstall() {
   const tip = $("installtip");
   $("installrow").hidden = !installEvent || standalone;
   if (standalone) { tip.hidden = true; return; }
-  if (installEvent) tip.textContent = "Install it to keep it as an app on this device. It also works without internet.";
-  else if (ios) tip.textContent = "To keep this as an app that also works without internet: tap Share (on an iPhone with iOS 26, it's in the ⋯ menu next to the address), then Add to Home Screen, leave Open as Web App on, and tap Add.";
-  else if (samsungBrowser) tip.textContent = "To keep this as an app that also works without internet, open this page in Chrome, then tap ⋮ › Add to home screen › Install. Installing from Chrome works best.";
-  else if (android) tip.textContent = "To keep this as an app that also works without internet: tap ⋮ › Add to home screen › Install.";
+  if (installEvent) { tip.hidden = true; return; }      // the Install app button is enough
+  if (ios) tip.textContent = "To install: Share › Add to Home Screen › Add. (iOS 26: Share is in the ⋯ menu.)";
+  else if (samsungBrowser) tip.textContent = "To install: open this page in Chrome, then ⋮ › Add to home screen › Install.";
+  else if (android) tip.textContent = "To install: ⋮ › Add to home screen › Install.";
   else { tip.hidden = true; return; }
   tip.hidden = false;
 }
@@ -544,7 +542,7 @@ window.addEventListener("beforeinstallprompt", (e) => {
 window.addEventListener("appinstalled", () => {
   installEvent = null;
   showInstall();
-  $("installtip").textContent = "Installed. Open it from its icon on your home screen or in your apps.";
+  $("installtip").textContent = "Installed. Open it from its icon.";
   $("installtip").hidden = false;
 });
 $("installbtn").addEventListener("click", async () => {
