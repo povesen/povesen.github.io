@@ -5,11 +5,11 @@
  * fetched fresh when there's a connection, so updates arrive by themselves;
  * the saved copy is used only when there's none.  The PDF engine itself (from
  * jsDelivr) is saved by worker.js, not here, and the Standard Plans books (books/)
- * by index.html, in their own cache, when one is first used.
+ * by index.html, in their own cache, when one is imported.
  */
 "use strict";
 
-const SITE_CACHE = "spl-site-2026-12-14a";      // change this whenever the page's files change
+const SITE_CACHE = "spl-site-2026-12-14b";      // change this whenever the page's files change
 const OLD_CACHES = ["spl-fonts-1"];              // no longer used (the fonts came from Google until 2026-12-13)
 const PY = ["init", "util", "scan", "book", "contract", "callouts", "plan", "build", "check", "pipeline", "web"];
 const FONTS = ["barlow-400", "barlow-600", "barlow-700", "barlow-condensed-700"];
@@ -37,7 +37,7 @@ self.addEventListener("fetch", (event) => {
   const req = event.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
-  if (url.origin === self.location.origin && !/\/(books|added-books)\//.test(url.pathname)) {
+  if (url.origin === self.location.origin && !/\/(books|books-index|added-books)\//.test(url.pathname)) {
     event.respondWith(networkFirst(req));
   }
   // Anything else (the PDF engine on jsDelivr, the Standard Plans books) goes to the network as usual.

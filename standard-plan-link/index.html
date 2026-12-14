@@ -71,7 +71,13 @@ button{font:inherit}
 .pick{font-weight:600;color:var(--blue);white-space:nowrap}
 .slot.book{cursor:default}
 .slot select{display:block;font:inherit;font-size:16px;font-weight:600;margin:6px 0 2px;padding:7px 8px;min-height:44px;max-width:100%;border:1.5px solid var(--ink);border-radius:4px;background:var(--paper);color:var(--ink)}
-.addpdf{position:relative;display:inline-grid;place-items:center;min-height:44px;cursor:pointer}
+.addbtn{background:none;border:0;padding:0 4px;min-height:44px;font:inherit;font-weight:600;cursor:pointer}
+#lib{border:1.5px solid var(--ink);border-radius:6px;background:var(--paper);color:var(--ink);padding:18px;width:min(460px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto}
+#lib::backdrop{background:rgba(0,0,0,.45)}
+#lib h2{font-size:24px;font-weight:700;margin:0 0 12px}
+#lib .row{margin-top:14px}
+.filebtn{position:relative;display:inline-grid;place-items:center}
+.filebtn input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer;font-size:16px}
 .linkbtn{background:none;border:0;padding:0 4px;margin-left:6px;min-height:32px;color:var(--blue);font:inherit;font-weight:600;cursor:pointer}
 .opts{margin-top:18px;display:grid;gap:14px}
 .seg{display:inline-grid;grid-template-columns:1fr 1fr;border:1.5px solid var(--ink);border-radius:999px;overflow:hidden;background:var(--paper)}
@@ -105,7 +111,7 @@ button{font:inherit}
       <span><label class="what" for="bookSel">Standard Plans</label>
         <select id="bookSel"></select>
         <span class="name"><span id="bookNote"></span><button class="linkbtn" id="bookRemove" hidden>Remove</button></span></span>
-      <label class="pick addpdf">Add PDF<input type="file" id="bookAdd" accept=".pdf,application/pdf" aria-label="Add a Standard Plans PDF"></label></div>
+      <button class="pick addbtn" id="bookAddBtn">Add</button></div>
     <label class="slot" data-k="sp"><span class="num">3</span>
       <span><span class="what">Special Provisions (Optional)</span><span class="name">No file chosen</span></span>
       <span class="pick">Choose PDF</span><input type="file" accept=".pdf,application/pdf" aria-label="Special Provisions PDF (optional)"></label>
@@ -137,6 +143,17 @@ button{font:inherit}
   <p class="engine" id="installtip" hidden></p>
   <div class="row installrow" id="installrow" hidden><button class="plain" id="installbtn">Install app</button></div>
 </section>
+
+<dialog id="lib" aria-labelledby="libTitle">
+  <h2 id="libTitle">Add Standard Plans</h2>
+  <div class="los" id="libList"></div>
+  <p class="meta" id="libMsg"></p>
+  <div class="row">
+    <button class="go" id="libImport" disabled>Import</button>
+    <label class="plain filebtn">Choose a PDF<input type="file" id="bookAdd" accept=".pdf,application/pdf" aria-label="Add a Standard Plans PDF of your own"></label>
+    <button class="plain" id="libClose">Close</button>
+  </div>
+</dialog>
 
 <style>
 .run{background:var(--paper);border:1.5px solid var(--ink);border-radius:4px;padding:clamp(16px,3vw,26px);margin:18px 0 28px}
@@ -276,130 +293,184 @@ $("indexopt").addEventListener("change", () => store.set("index", $("indexopt").
 $("bakeopt").addEventListener("change", () => store.set("bake", $("bakeopt").checked));
 $("sheetopt").addEventListener("change", () => store.set("sheet", $("sheetopt").checked));
 
-// ---- the Standard Plans: a built-in edition (books.json; downloaded the first time it's used, then kept)
-// or a PDF added on this device. Both are kept in the spl-books cache, which page updates don't touch.
+// ---- the Standard Plans: editions imported from the library on the site (books.json, books/), or
+// a PDF of your own. Both are kept in the spl-books cache, which page updates don't touch.
 const BOOKS = "spl-books";
-let catalog = [];
+let catalog = [], have = { eds: [], pdfs: [] };
 const partUrl = (p) => new URL(p.url, location.href).href;
-const addedUrl = (name) => new URL("added-books/" + encodeURIComponent(name), location.href).href;
-const edOf = (v) => catalog.find((b) => "ed:" + b.edition === v);
+const keyUrl = (kind, name) => new URL(`${kind}/${encodeURIComponent(name)}`, location.href).href;
 const booksCache = () => caches.open(BOOKS);
 
-async function isSaved(b) {
-  const c = await booksCache();
-  for (const p of b.parts) if (!(await c.match(partUrl(p)))) return false;
-  return true;
+async function stored() {         // what's on this device: editions (their books.json entries) and your PDFs
+  const out = { eds: [], pdfs: [] };
+  try {
+    const c = await booksCache();
+    for (const r of await c.keys()) {
+      const m = /\/(books-index|added-books)\/([^/]+)$/.exec(r.url);
+      if (!m) continue;
+      if (m[1] === "books-index") out.eds.push(await (await c.match(r)).json());
+      else out.pdfs.push(decodeURIComponent(m[2]));
+    }
+  } catch (e) { /* no storage here */ }
+  out.eds.sort((a, b) => b.edition.localeCompare(a.edition));
+  out.pdfs.sort();
+  return out;
 }
 async function fillBooks() {
-  let names = [];
-  try {
-    names = (await (await booksCache()).keys()).map((r) => r.url).filter((u) => u.includes("/added-books/"))
-      .map((u) => decodeURIComponent(u.split("/added-books/")[1])).sort();
-  } catch (e) { /* no storage here */ }
+  have = await stored();
   const sel = $("bookSel"), want = store.get("book", "");
   sel.textContent = "";
-  for (const [label, list] of [["Built in", catalog.map((b) => ["ed:" + b.edition, `${b.edition} edition`])],
-                               ["Added", names.map((n) => ["add:" + n, n.replace(/\.pdf$/i, "")])]]) {
-    if (!list.length) continue;
-    const g = el("optgroup");
-    g.label = label;
-    for (const [v, t] of list) { const o = el("option", "", t); o.value = v; g.append(o); }
-    sel.append(g);
-  }
+  for (const b of have.eds) sel.append(new Option(`${b.edition} edition`, "ed:" + b.edition));
+  for (const n of have.pdfs) sel.append(new Option(n.replace(/\.pdf$/i, ""), "add:" + n));
+  if (!sel.options.length) sel.append(new Option("None yet", ""));
   const values = [...sel.options].map((o) => o.value);
-  sel.value = values.includes(want) ? want : (values[0] || "");
-  await bookNote();
+  sel.value = values.includes(want) ? want : values[0];
+  bookNote();
 }
-async function bookNote() {
-  const v = $("bookSel").value, b = edOf(v);
-  let text = "Tap Add PDF to add one.", saved = false;
-  if (v.startsWith("add:")) { text = "Added by you"; saved = true; }
-  else if (b) { saved = await isSaved(b).catch(() => false); text = saved ? "On this device" : `Downloads once: ${mb(b.size)}`; }
+function bookNote() {
+  const v = $("bookSel").value, b = have.eds.find((x) => "ed:" + x.edition === v);
   $("slotBook").classList.toggle("ok", !!v);
-  $("bookNote").textContent = text;
-  $("bookRemove").hidden = !saved;
+  $("bookNote").textContent = !v ? "Tap Add to import." : b ? mb(b.size) : "Your PDF";
+  $("bookRemove").hidden = !v;
 }
-async function loadBooks() {
-  try { const r = await fetch("books.json"); if (r.ok) catalog = (await r.json()).books || []; }
-  catch (e) { /* offline before the list was ever saved */ }
-  await fillBooks();
-}
-// The book for a run: from this device, or downloaded now and kept.
-async function getBook(v, onProgress, signal) {
+// The book for a run, from this device.
+async function getBook(v) {
   const c = await booksCache();
   if (v.startsWith("add:")) {
-    const name = v.slice(4), r = await c.match(addedUrl(name));
+    const name = v.slice(4), r = await c.match(keyUrl("added-books", name));
     if (!r) throw new Error(`${name} isn't on this device anymore. Add it again.`);
     return new File([await r.blob()], name, { type: "application/pdf" });
   }
-  const b = edOf(v);
-  if (!b) throw new Error("Choose the Standard Plans again.");
-  const what = `the ${b.edition} Standard Plans`, blobs = [];
-  let done = 0;
-  for (const p of b.parts) {
-    let r = await c.match(partUrl(p));
-    if (!r) {
-      let res;
-      try { res = await fetch(partUrl(p), { cache: "no-store", signal }); }
-      catch (e) {
-        if (e.name === "AbortError") throw e;
-        throw new Error(`No internet. The ${b.edition} Standard Plans (${mb(b.size)}) download the first time.`);
-      }
-      if (!res.ok) throw new Error(`Couldn't download ${what} (error ${res.status}).`);
-      const reader = res.body.getReader(), chunks = [];
-      let n = 0;
-      for (;;) {
-        const { done: end, value } = await reader.read();
-        if (end) break;
-        chunks.push(value);
-        n += value.length;
-        onProgress(`Downloading ${what}`, done + n, b.size);
-      }
-      if (n !== p.size) throw new Error(`${what[0].toUpperCase() + what.slice(1)} didn't download completely. Try again.`);
-      try { await c.put(partUrl(p), new Response(new Blob(chunks))); }
-      catch (e) { throw new Error(`Not enough space on this device for ${what}.`); }
-      r = await c.match(partUrl(p));
-    }
-    done += p.size;
+  const b = have.eds.find((x) => "ed:" + x.edition === v), blobs = [];
+  for (const p of b ? b.parts : [null]) {
+    const r = p && await c.match(partUrl(p));
+    if (!r) throw new Error(`The ${v.slice(3)} Standard Plans aren't complete on this device. Remove them and import them again.`);
     blobs.push(await r.blob());
   }
   return new File(blobs, `${b.edition} Standard Plans.pdf`, { type: "application/pdf" });
 }
+// Import an edition: download its parts (those not saved yet) and keep them.
+async function importEdition(b, onProgress, signal) {
+  const c = await booksCache();
+  let done = 0;
+  for (const p of b.parts) {
+    signal.throwIfAborted();
+    if (!(await c.match(partUrl(p)))) {
+      let res;
+      try { res = await fetch(partUrl(p), { cache: "no-store", signal }); }
+      catch (e) { if (e.name === "AbortError") throw e; throw new Error("No internet. Connect, then import again."); }
+      if (!res.ok) throw new Error(`Couldn't download the ${b.edition} edition (error ${res.status}).`);
+      const reader = res.body.getReader(), chunks = [];
+      let n = 0;
+      for (;;) {
+        const { done: end, value } = await reader.read();
+        signal.throwIfAborted();
+        if (end) break;
+        chunks.push(value);
+        n += value.length;
+        onProgress(done + n);
+      }
+      if (n !== p.size) throw new Error(`The ${b.edition} edition didn't download completely. Import it again.`);
+      try { await c.put(partUrl(p), new Response(new Blob(chunks))); }
+      catch (e) { throw new Error("Not enough space on this device."); }
+    }
+    done += p.size;
+    onProgress(done);
+  }
+  signal.throwIfAborted();
+  await c.put(keyUrl("books-index", b.edition), new Response(JSON.stringify(b), { headers: { "Content-Type": "application/json" } }));
+}
+
+// The Add window: tick editions in the library to import, or choose a PDF of your own.
+function libSay(text, bad) { $("libMsg").textContent = text; $("libMsg").style.color = bad ? "var(--red)" : ""; }
+function libTicked() {
+  return [...$("libList").querySelectorAll("input:checked:not(:disabled)")].map((c) => catalog.find((b) => b.edition === c.value));
+}
+function libCount() {
+  const n = libTicked().length;
+  $("libImport").disabled = !n || !!dl;
+  $("libImport").textContent = n > 1 ? `Import ${n}` : "Import";
+}
+async function openLib(keepMsg) {
+  if (!keepMsg) libSay("");
+  if (!$("lib").open) $("lib").showModal();
+  try { const r = await fetch("books.json"); if (r.ok) catalog = (await r.json()).books || []; }
+  catch (e) { /* offline and never saved */ }
+  const box = $("libList"), got = new Set(have.eds.map((b) => b.edition));
+  box.textContent = "";
+  for (const b of catalog) {
+    const lab = el("label", "lo" + (got.has(b.edition) ? " off" : "")), cb = el("input"), txt = el("span");
+    cb.type = "checkbox";
+    cb.value = b.edition;
+    cb.checked = cb.disabled = got.has(b.edition);
+    cb.addEventListener("change", libCount);
+    txt.append(el("b", "", `${b.edition} edition`), el("small", "", got.has(b.edition) ? "In the app" : mb(b.size)));
+    lab.append(cb, txt);
+    box.append(lab);
+  }
+  if (!catalog.length) libSay("Can't reach the library. Connect to the internet.", true);
+  libCount();
+}
+$("bookAddBtn").addEventListener("click", () => openLib());
+$("libImport").addEventListener("click", async () => {
+  const list = libTicked();
+  if (!list.length) return;
+  dl = new AbortController();
+  libCount();
+  $("libList").querySelectorAll("input").forEach((c) => { c.disabled = true; });
+  const total = list.reduce((s, b) => s + b.size, 0);
+  let before = 0;
+  try {
+    for (const b of list) {
+      await importEdition(b, (k) => libSay(`Importing the ${b.edition} edition: ${mb(before + k)} of ${mb(total)}`), dl.signal);
+      before += b.size;
+      store.set("book", "ed:" + b.edition);
+    }
+    dl = null;
+    await fillBooks();
+    $("lib").close();
+  } catch (e) {
+    dl = null;
+    await fillBooks();
+    if (e && e.name === "AbortError") return;               // the window was closed
+    libSay(e && e.message ? e.message : String(e), true);
+    await openLib(true);
+  }
+});
+$("lib").addEventListener("close", () => { if (dl) dl.abort(); });
+$("libClose").addEventListener("click", () => { if (dl) dl.abort(); $("lib").close(); });
+$("bookAdd").addEventListener("change", async () => {
+  const input = $("bookAdd"), f = input.files && input.files[0];
+  input.value = "";
+  if (!f) return;
+  libSay("Saving…");
+  try {
+    await (await booksCache()).put(keyUrl("added-books", f.name), new Response(f, { headers: { "Content-Type": "application/pdf" } }));
+  } catch (e) {
+    libSay("Couldn't save it on this device. Not enough space?", true);
+    return;
+  }
+  store.set("book", "add:" + f.name);
+  await fillBooks();
+  $("lib").close();
+});
 $("bookSel").addEventListener("change", () => {
   store.set("book", $("bookSel").value);
   $("slotBook").classList.remove("missing");
   $("formmsg").hidden = true;
   bookNote();
 });
-$("bookAdd").addEventListener("change", async () => {
-  const input = $("bookAdd"), f = input.files && input.files[0];
-  input.value = "";
-  if (!f) return;
-  $("bookNote").textContent = "Saving…";
-  $("bookRemove").hidden = true;
-  try {
-    await (await booksCache()).put(addedUrl(f.name), new Response(f, { headers: { "Content-Type": "application/pdf" } }));
-    store.set("book", "add:" + f.name);
-  } catch (e) {
-    $("bookNote").textContent = "Couldn't save it on this device. Not enough space?";
-    return;
-  }
-  $("formmsg").hidden = true;
-  await fillBooks();
-});
 $("bookRemove").addEventListener("click", async () => {
-  const v = $("bookSel").value;
-  if (busy || !v) return;
+  const v = $("bookSel").value, b = have.eds.find((x) => "ed:" + x.edition === v);
+  if (busy || !v || !confirm(`Remove ${b ? `the ${b.edition} edition` : v.slice(4)} from this device?`)) return;
   const c = await booksCache();
-  if (v.startsWith("add:")) {
-    if (!confirm(`Remove ${v.slice(4)} from this device?`)) return;
-    await c.delete(addedUrl(v.slice(4)));
-  } else {
-    for (const p of edOf(v).parts) await c.delete(partUrl(p));
-  }
+  if (b) {
+    for (const p of b.parts) await c.delete(partUrl(p));
+    await c.delete(keyUrl("books-index", b.edition));
+  } else await c.delete(keyUrl("added-books", v.slice(4)));
   await fillBooks();
 });
-loadBooks();
+fillBooks();
 
 // ---- the worker
 function startWorker() {
@@ -493,24 +564,9 @@ async function start() {
   keepAwake(true);
   $("run").scrollIntoView({ behavior: "smooth", block: "start" });
   let book;
-  dl = new AbortController();
-  try {
-    book = await getBook($("bookSel").value, (stage, k, n) => {
-      $("stage").textContent = `${stage}: ${mb(k)} of ${mb(n)}`;
-      $("bar").style.width = Math.min(100, 100 * k / n) + "%";
-    }, dl.signal);
-  } catch (e) {
-    dl = null;
-    if (e && e.name === "AbortError") return;                // Stop: already shown
-    fail(e && e.message ? e.message : String(e));
-    bookNote();
-    return;
-  }
-  dl = null;
-  if (!busy) return;
-  bookNote();                                                // "On this device" after a download
-  $("stage").textContent = ready ? "Starting" : "Loading the PDF engine";
-  $("bar").style.width = "0%";
+  try { book = await getBook($("bookSel").value); }
+  catch (e) { fail(e && e.message ? e.message : String(e)); return; }
+  if (!busy) return;                                         // stopped meanwhile
   const msg = { cmd: "prepare", plans: files.plans, sp: files.sp, book, scope: scope(),
                 range: scope() === "all" ? $("range").value.trim() : "" };
   if (ready) worker.postMessage(msg); else pending = msg;
@@ -658,7 +714,7 @@ document.addEventListener("visibilitychange", () => { if (busy && document.visib
 $("build").addEventListener("click", start);
 $("ok").addEventListener("click", () => build(ticked()));
 $("cancel").addEventListener("click", () => { busy = false; clearInterval(timer); $("run").hidden = true; $("build").disabled = false; recycle(); });
-$("stop").addEventListener("click", () => { if (dl) dl.abort(); else recycle(); fail("Stopped. Nothing was saved."); });
+$("stop").addEventListener("click", () => { recycle(); fail("Stopped. Nothing was saved."); });
 $("again").addEventListener("click", () => { $("run").hidden = true; window.scrollTo({ top: 0, behavior: "smooth" }); });
 $("back").addEventListener("click", () => { $("run").hidden = true; window.scrollTo({ top: 0, behavior: "smooth" }); });
 $("outPdf").querySelector(".save").addEventListener("click", () => save("pdf"));
